@@ -5,8 +5,8 @@
   "type": "commonjs",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
-    "login": "node login.js"
+    "start": "node --env-file-if-exists=.env index.js",
+    "login": "node --env-file-if-exists=.env login.js"
   },
   "engines": { "node": ">=18" },
   "dependencies": {
