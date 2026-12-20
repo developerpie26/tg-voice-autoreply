@@ -129,8 +129,7 @@ function readBody(req, max) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/health") return json(res, 200, { ok: true, telegram: tg.status });
-  if (!UI_PASSWORD) { res.writeHead(503); return res.end("Set UI_PASSWORD env var to use the panel."); }
-  if (!authorized(req)) { res.writeHead(401, { "WWW-Authenticate": 'Basic realm="panel"' }); return res.end("auth required"); }
+  if (UI_PASSWORD && !authorized(req)) { res.writeHead(401, { "WWW-Authenticate": 'Basic realm="panel"' }); return res.end("auth required"); }
 
   try {
     if (req.method === "GET" && url.pathname === "/") {
