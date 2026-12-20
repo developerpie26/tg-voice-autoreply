@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>پنل ویس خودکار</title>
+<style>
+  :root { --bg:#0f1115; --card:#171a21; --line:#262a33; --text:#e6e8ec; --mut:#8b93a1; --acc:#4c8dff; --ok:#3fb950; --bad:#f85149; --warn:#d29922; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.6 Tahoma, "Segoe UI", sans-serif }
+  .wrap { max-width:860px; margin:0 auto; padding:20px 16px 40px }
+  h1 { font-size:18px; margin:0 0 16px; display:flex; align-items:center; gap:10px }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--mut) }
+  .dot.online { background:var(--ok) } .dot.error { background:var(--bad) } .dot.connecting { background:var(--warn) }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin-bottom:12px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px }
+  .card h2 { font-size:13px; color:var(--mut); margin:0 0 10px; font-weight:normal }
+  .stats { display:flex; gap:18px } .stats b { display:block; font-size:22px }
+  .stats span { color:var(--mut); font-size:12px }
+  label.row { display:flex; justify-content:space-between; align-items:center; padding:6px 0 }
+  input[type=number] { width:90px; background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px }
+  button { background:var(--acc); color:#fff; border:0; border-radius:6px; padding:7px 12px; cursor:pointer; font:inherit }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text) }
+  button:disabled { opacity:.5; cursor:default }
+  audio { width:100%; margin:6px 0 10px }
+  .btns { display:flex; gap:8px; flex-wrap:wrap }
+  .logs { max-height:420px; overflow:auto; font-size:13px }
+  .log { display:flex; gap:10px; padding:6px 0; border-bottom:1px solid var(--line) }
+  .log time { color:var(--mut); white-space:nowrap; direction:ltr }
+  .log.send .m { color:var(--ok) } .log.error .m { color:var(--bad) } .log.warn .m { color:var(--warn) }
+  .toast { position:fixed; bottom:16px; left:16px; background:#222; border:1px solid var(--line); padding:8px 14px; border-radius:8px; opacity:0; transition:.2s }
+  .toast.show { opacity:1 }
+  .mut { color:var(--mut); font-size:12px }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><span class="dot" id="dot"></span> پنل ویس خودکار <span class="mut" id="me"></span></h1>
+
+  <div class="grid">
+    <div class="card">
+      <h2>آمار از آخرین اجرا</h2>
+      <div class="stats">
+        <div><b id="sReceived">0</b><span>پیام دریافتی</span></div>
+        <div><b id="sSent">0</b><span>ویس فرستاده</span></div>
+        <div><b id="sErrors">0</b><span>خطا</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>تنظیمات</h2>
+      <label class="row">ربات روشن باشد <input type="checkbox" id="enabled"></label>
+      <label class="row">فاصله از آخرین پیام (ساعت) <input type="number" id="gapHours" min="0" step="0.5"></label>
+      <label class="row">به مخاطبین ذخیره‌شده نفرست <input type="checkbox" id="skipContacts"></label>
+      <div class="btns" style="margin-top:8px"><button id="save">ذخیره</button></div>
+    </div>
+
+    <div class="card">
+      <h2>ویس <span id="voiceKind" class="mut"></span></h2>
+      <audio id="player" controls preload="none"></audio>
+      <div class="btns">
+        <button class="ghost" id="pick">آپلود ویس جدید (ogg)</button>
+        <button class="ghost" id="reset">برگشت به پیش‌فرض</button>
+        <button class="ghost" id="test">تست در Saved Messages</button>
+      </div>
+      <input type="file" id="file" accept=".ogg,audio/ogg" hidden>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="display:flex;justify-content:space-between">لاگ‌ها <button class="ghost" id="clear" style="padding:2px 10px">پاک کردن</button></h2>
+    <div class="logs" id="logs"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let dirty = false;
+const toast = (t) => { const e = $("toast"); e.textContent = t; e.classList.add("show"); setTimeout(() => e.classList.remove("show"), 2200); };
+const api = async (method, url, body, raw) => {
+  const r = await fetch(url, { method, body: raw ? body : body && JSON.stringify(body), headers: raw ? { "Content-Type": "audio/ogg" } : { "Content-Type": "application/json" } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+const fmt = (t) => new Date(t).toLocaleString("fa-IR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function refresh() {
+  try {
+    const s = await api("GET", "/api/state");
+    $("dot").className = "dot " + s.tg.status.replace(" ", "-");
+    $("me").textContent = s.tg.me ? "— " + s.tg.me : "— " + s.tg.status;
+    $("sReceived").textContent = s.stats.received; $("sSent").textContent = s.stats.sent; $("sErrors").textContent = s.stats.errors;
+    if (!dirty) { $("enabled").checked = s.config.enabled; $("gapHours").value = s.config.gapHours; $("skipContacts").checked = s.config.skipContacts; }
+    $("voiceKind").textContent = s.customVoice ? "(آپلودشده)" : "(پیش‌فرض)";
+    $("test").disabled = s.tg.status !== "online";
+    $("logs").innerHTML = s.logs.map((l) => `<div class="log ${l.level}"><time>${fmt(l.t)}</time><span class="m">${esc(l.msg)}</span></div>`).join("") || '<div class="mut">هنوز لاگی نیست</div>';
+  } catch (e) { $("me").textContent = "— پنل در دسترس نیست"; }
+}
+const loadVoice = () => { $("player").src = "/api/voice?" + Date.now(); };
+
+["enabled", "gapHours", "skipContacts"].forEach((id) => $(id).addEventListener("input", () => (dirty = true)));
+$("save").onclick = async () => {
+  try { await api("POST", "/api/config", { enabled: $("enabled").checked, gapHours: Number($("gapHours").value), skipContacts: $("skipContacts").checked }); dirty = false; toast("ذخیره شد"); refresh(); }
+  catch (e) { toast(e.message); }
+};
+$("pick").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const f = $("file").files[0]; if (!f) return;
+  try { await api("POST", "/api/voice", f, true); toast("ویس آپلود شد"); loadVoice(); refresh(); } catch (e) { toast(e.message); }
+  $("file").value = "";
+};
+$("reset").onclick = async () => { await api("DELETE", "/api/voice"); toast("برگشت به پیش‌فرض"); loadVoice(); refresh(); };
+$("test").onclick = async () => { try { await api("POST", "/api/test"); toast("فرستاده شد"); refresh(); } catch (e) { toast(e.message); } };
+$("clear").onclick = async () => { if (confirm("لاگ‌ها پاک شوند؟")) { await api("DELETE", "/api/logs"); refresh(); } };
+
+loadVoice(); refresh(); setInterval(refresh, 4000);
+</script>
+</body>
+</html>
